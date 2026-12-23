@@ -5,6 +5,7 @@ const Store = {
   uid: null,
   groups: [],
   groupId: null,
+  admin: false,
 
   async connect() {
     const cfg = window.KAKI_CONFIG || {};
@@ -36,9 +37,11 @@ const Store = {
     const { data } = await this.db.auth.getSession();
     this.uid = data.session ? data.session.user.id : null;
     if (!this.uid) return null;
-    if (await this.ok(this.db.rpc('am_i_admin'))) return { role: 'creator', playerId: null };
-    const mine = await this.ok(this.db.from('players').select('id').eq('id', this.uid));
-    return mine.length ? { role: 'user', playerId: this.uid } : null;
+    const [admin, mine] = await Promise.all([
+      this.ok(this.db.rpc('am_i_admin')), this.ok(this.db.from('players').select('id').eq('id', this.uid)),
+    ]);
+    this.admin = admin; // an admin is a normal player who can also review everyone
+    return mine.length ? { role: admin ? 'creator' : 'user', playerId: this.uid } : null;
   },
 
   async signIn(email, password) {
@@ -74,10 +77,10 @@ const Store = {
 
   // Loads the chosen group in the shape the page expects.
   async load() {
-    const [groups, members, players, profiles, activities, weighIns, facts] = await Promise.all([
+    const [groups, members, players, profiles, activities, weighIns, facts, admins] = await Promise.all([
       this.all('groups', 'id'), this.all('memberships', 'group_id', 'player_id'), this.all('players', 'joined_at', 'id'),
       this.all('profiles', 'player_id'), this.all('activities', 'uploaded_at', 'id'), this.all('weigh_ins', 'day', 'id'),
-      this.ok(this.db.rpc('badge_facts')),
+      this.ok(this.db.rpc('badge_facts')), this.admin ? this.ok(this.db.rpc('list_admins')) : [],
     ]);
     this.groups = groups;
     if (!groups.some(g => g.id === this.groupId)) this.groupId = groups.length ? groups[0].id : null;
@@ -88,7 +91,7 @@ const Store = {
       groupTargetKm: 1500,
       players: players.filter(p => team.has(p.id)).map(p => {
         const out = {
-          id: p.id, name: p.name, team: team.get(p.id),
+          id: p.id, name: p.name, team: team.get(p.id), isAdmin: admins.includes(p.id),
           yearlyDistAim: Number(p.yearly_dist_aim), targetLongRunKm: Number(p.target_long_run_km),
         };
         const f = fact.get(p.id);
@@ -141,6 +144,7 @@ const Store = {
     return this.ok(this.db.from('weigh_ins').upsert({ player_id: playerId, day, weight_kg: kg }, { onConflict: 'player_id,day' }));
   },
   removeWeighIn(id) { return this.ok(this.db.from('weigh_ins').delete().eq('id', id)); },
+  setAdmin(playerId, admin) { return this.ok(this.db.rpc('set_admin', { p_player: playerId, p_admin: admin })); },
   resetPin(playerId, pin) { return this.ok(this.db.rpc('admin_reset_pin', { p_player: playerId, p_pin: pin })); },
 
   explain(e) {

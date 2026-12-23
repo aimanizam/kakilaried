@@ -1268,7 +1268,8 @@
       const accTab = document.getElementById('tab-btn-account');
       if (session && session.role === 'creator') {
         pill.className = 'px-3 py-1.5 border-2 border-yellow-300 bg-yellow-950 text-yellow-200 flex items-center gap-2 text-base';
-        pill.innerHTML = `<span class="pixel-font text-[9px]">★ CREATOR (ADMIN)</span>`;
+        const own = state.players.find(x => x.id === session.playerId);
+        pill.innerHTML = `${own ? teamMeta(own.team).sprite(22) : ''} <span class="pixel-font text-[9px]">${own ? escapeHtml(own.name.toUpperCase()) : ''} ★ ADMIN</span>`;
         accTab.textContent = '🔒 Accounts (Admin)';
       } else if (session && session.playerId) {
         const p = state.players.find(x => x.id === session.playerId);
@@ -1300,12 +1301,13 @@
       } else {
         const wasPlayer = actSel.value;
         actSel.innerHTML = pOpts || `<option value="">No players registered yet</option>`;
-        if (state.players.some(p => p.id === wasPlayer)) actSel.value = wasPlayer;
+        const pick = wasPlayer || (session && session.playerId);
+        if (state.players.some(p => p.id === pick)) actSel.value = pick;
         actSel.disabled = state.players.length === 0;
         if (actDate) { actDate.disabled = false; if (!actDate.value) actDate.value = todayLocal; }
       }
       const fill = (id, html) => {
-        const el = document.getElementById(id), was = el.value;
+        const el = document.getElementById(id), was = el.value || (session && session.playerId);
         el.innerHTML = html;
         if ([...el.options].some(o => o.value === was)) el.value = was;
       };
@@ -1738,6 +1740,7 @@
               <td class="p-2 font-bold" style="color:${pm.color}">
                 ${escapeHtml(pl.name)}
                 <button type="button" class="ml-1.5 text-[10px] px-1.5 py-0.5 border border-cyan-400 text-cyan-300 bg-slate-950 hover:bg-cyan-950" data-admin-preview="${pl.id}">Preview</button>
+                ${pl.id === session.playerId ? '<span class="ml-1 text-[10px] text-yellow-300">★ ADMIN (YOU)</span>' : `<button type="button" class="ml-1 text-[10px] px-1.5 py-0.5 border border-yellow-400 text-yellow-300 bg-slate-950 hover:bg-yellow-950" data-admin-role="${pl.id}">${pl.isAdmin ? '★ Remove Admin' : 'Make Admin'}</button>`}
               </td>
               <td class="p-2 text-slate-300 text-xs leading-tight">${escapeHtml(pl.fullName || '--')}<br><span class="text-slate-400">${escapeHtml(pl.email || '--')}</span></td>
               <td class="p-2">${teamTag(pl.team)}</td>
@@ -1752,6 +1755,19 @@
               <td class="p-2 text-yellow-300 text-sm">${pst.unlockedBadges.length}/${BADGES.length}</td>
             </tr>`;
         }).join('') || `<tr><td colspan="12" class="p-4 text-center text-slate-400">No players registered yet.</td></tr>`;
+        document.querySelectorAll('[data-admin-role]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const pl = state.players.find(x => x.id === btn.getAttribute('data-admin-role'));
+            if (!pl) return;
+            const make = !pl.isAdmin;
+            if (!confirm(make ? `Make ${pl.name} an admin? They will see everyone's private details, weights and proof photos.` : `Remove the admin role from ${pl.name}? They stay a normal player.`)) return;
+            attempt(async () => {
+              await Store.setAdmin(pl.id, make);
+              await refresh();
+              showToast(make ? `${pl.name.toUpperCase()} IS NOW AN ADMIN` : `${pl.name.toUpperCase()} IS NO LONGER AN ADMIN`);
+            });
+          });
+        });
         document.querySelectorAll('[data-admin-preview]').forEach(btn => {
           btn.addEventListener('click', () => {
             const targetId = btn.getAttribute('data-admin-preview');
@@ -2295,6 +2311,8 @@
     document.getElementById('auth-mode-reset').addEventListener('click', () => setAuthMode('reset'));
 
     async function openAs(who) {
+      // Start on your own name, not the last person's choice.
+      ['act-player', 'creator-player-picker'].forEach(id => { document.getElementById(id).innerHTML = ''; });
       session = who;
       await refresh();
       enterApp();
